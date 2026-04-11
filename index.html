@@ -29,22 +29,89 @@
             position: absolute;
             top: 20px;
             left: 20px;
-            background: rgba(0, 0, 0, 0.7);
+            background: rgba(0, 0, 0, 0.8);
             color: white;
-            padding: 15px;
+            padding: 20px;
             border-radius: 10px;
             font-size: 14px;
             z-index: 100;
+            max-width: 350px;
         }
         
         .controls h3 {
-            margin: 0 0 10px 0;
+            margin: 0 0 15px 0;
             color: #4CAF50;
+            font-size: 16px;
         }
         
         .controls p {
             margin: 5px 0;
             opacity: 0.9;
+        }
+        
+        .measurement-controls {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid rgba(255,255,255,0.2);
+        }
+        
+        .measurement-group {
+            margin-bottom: 10px;
+        }
+        
+        .measurement-group h4 {
+            margin: 0 0 8px 0;
+            color: #81C784;
+            font-size: 14px;
+        }
+        
+        .checkbox-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            padding: 3px 0;
+            transition: background-color 0.2s;
+        }
+        
+        .checkbox-label:hover {
+            background-color: rgba(255,255,255,0.1);
+            padding-left: 5px;
+        }
+        
+        .checkbox-label input {
+            margin-right: 8px;
+        }
+        
+        .measurement-label {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.9);
+            color: #FFD700;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+            pointer-events: none;
+            z-index: 1000;
+            white-space: nowrap;
+            border: 1px solid #FFD700;
+        }
+        
+        .dimension-line {
+            stroke: #FFD700;
+            stroke-width: 2;
+            fill: none;
+            pointer-events: none;
+        }
+        
+        .dimension-arrow {
+            fill: #FFD700;
+            pointer-events: none;
         }
         
         .loading {
@@ -98,11 +165,55 @@
         </div>
         
         <div class="controls">
-            <h3> Controles 360°</h3>
-            <p> <strong>Click y arrastrar:</strong> Rotar</p>
-            <p> <strong>Rueda del ratón:</strong> Zoom</p>
-            <p> <strong>Táctil:</strong> Rotar con dedo</p>
-            <p> <strong>Doble click:</strong> Auto-rotar</p>
+            <h3>📐 Medidas Lineales del Buque</h3>
+            <p><strong>Controles:</strong> Click y arrastrar para rotar | Rueda para zoom</p>
+            
+            <div class="measurement-controls">
+                <div class="measurement-group">
+                    <h4>ESLORA (Longitud)</h4>
+                    <div class="checkbox-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="eslora-total" checked> Eslora Total
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="eslora-flotacion"> Eslora de Flotación
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="eslora-perpendiculares"> Eslora entre Perpendiculares
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="measurement-group">
+                    <h4>MANGA (Anchura)</h4>
+                    <div class="checkbox-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="manga-maxima" checked> Manga Máxima
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="manga-trazado"> Manga de Trazado
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="measurement-group">
+                    <h4>ALTURA Y PROFUNDIDAD</h4>
+                    <div class="checkbox-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="puntal" checked> Puntal (Altura del casco)
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="francobordo"> Francobordo
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="calado"> Calado (Profundidad sumergida)
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="sonda"> Sonda bajo Quilla
+                        </label>
+                    </div>
+                </div>
+            </div>
         </div>
         
         <div class="info">
@@ -120,6 +231,126 @@
     <script>
         let scene, camera, renderer, model, controls;
         let autoRotate = false;
+        let measurements = {};
+        let measurementLabels = [];
+        let modelBoundingBox = null;
+        
+        // Definiciones de medidas del buque
+        const measurementDefinitions = {
+            'eslora-total': {
+                name: 'Eslora Total',
+                description: 'Longitud máxima de extremo a extremo',
+                color: '#FFD700',
+                calculate: function(box) {
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+                        end: new THREE.Vector3(box.max.x, box.max.y, box.min.z),
+                        value: box.max.x - box.min.x
+                    };
+                }
+            },
+            'eslora-flotacion': {
+                name: 'Eslora de Flotación',
+                description: 'Lo que mide el barco donde toca el agua',
+                color: '#FF6B6B',
+                calculate: function(box) {
+                    const waterlineY = box.min.y + (box.max.y - box.min.y) * 0.3;
+                    return {
+                        start: new THREE.Vector3(box.min.x, waterlineY, box.min.z),
+                        end: new THREE.Vector3(box.max.x, waterlineY, box.min.z),
+                        value: box.max.x - box.min.x
+                    };
+                }
+            },
+            'eslora-perpendiculares': {
+                name: 'Eslora entre Perpendiculares',
+                description: 'Medida técnica entre proa y eje del timón',
+                color: '#4ECDC4',
+                calculate: function(box) {
+                    return {
+                        start: new THREE.Vector3(box.min.x + (box.max.x - box.min.x) * 0.1, box.max.y, box.min.z),
+                        end: new THREE.Vector3(box.max.x - (box.max.x - box.min.x) * 0.05, box.max.y, box.min.z),
+                        value: (box.max.x - box.min.x) * 0.85
+                    };
+                }
+            },
+            'manga-maxima': {
+                name: 'Manga Máxima',
+                description: 'Ancho total del buque',
+                color: '#FFD700',
+                calculate: function(box) {
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+                        end: new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+                        value: box.max.z - box.min.z
+                    };
+                }
+            },
+            'manga-trazado': {
+                name: 'Manga de Trazado',
+                description: 'Anchura del casco sin forro exterior',
+                color: '#FF6B6B',
+                calculate: function(box) {
+                    const margin = (box.max.z - box.min.z) * 0.05;
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.max.y, box.min.z + margin),
+                        end: new THREE.Vector3(box.min.x, box.max.y, box.max.z - margin),
+                        value: (box.max.z - box.min.z) * 0.9
+                    };
+                }
+            },
+            'puntal': {
+                name: 'Puntal',
+                description: 'Altura total del casco desde quilla hasta cubierta',
+                color: '#FFD700',
+                calculate: function(box) {
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+                        end: new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+                        value: box.max.y - box.min.y
+                    };
+                }
+            },
+            'francobordo': {
+                name: 'Francobordo',
+                description: 'Distancia desde agua hasta cubierta',
+                color: '#4ECDC4',
+                calculate: function(box) {
+                    const waterlineY = box.min.y + (box.max.y - box.min.y) * 0.3;
+                    return {
+                        start: new THREE.Vector3(box.min.x, waterlineY, box.min.z),
+                        end: new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+                        value: (box.max.y - box.min.y) * 0.7
+                    };
+                }
+            },
+            'calado': {
+                name: 'Calado',
+                description: 'Profundidad sumergida del barco',
+                color: '#FF6B6B',
+                calculate: function(box) {
+                    const waterlineY = box.min.y + (box.max.y - box.min.y) * 0.3;
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+                        end: new THREE.Vector3(box.min.x, waterlineY, box.min.z),
+                        value: (box.max.y - box.min.y) * 0.3
+                    };
+                }
+            },
+            'sonda': {
+                name: 'Sonda bajo Quilla',
+                description: 'Distancia entre quilla y fondo marino',
+                color: '#9B59B6',
+                calculate: function(box) {
+                    const seafloorY = box.min.y - (box.max.y - box.min.y) * 0.2;
+                    return {
+                        start: new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+                        end: new THREE.Vector3(box.min.x, seafloorY, box.min.z),
+                        value: (box.max.y - box.min.y) * 0.2
+                    };
+                }
+            }
+        };
         
         function init() {
             // Crear la escena
@@ -171,7 +402,7 @@
             directionalLight2.position.set(-10, 10, -5);
             scene.add(directionalLight2);
             
-            // Añadir un plano base opcional
+            // Añadir plano base con línea de agua
             const planeGeometry = new THREE.PlaneGeometry(50, 50);
             const planeMaterial = new THREE.MeshStandardMaterial({ 
                 color: 0x1e3a5f,
@@ -183,6 +414,19 @@
             plane.position.y = -2;
             plane.receiveShadow = true;
             scene.add(plane);
+            
+            // Añadir línea de agua visual ajustada a la posición del barco
+            const waterGeometry = new THREE.PlaneGeometry(100, 100);
+            const waterMaterial = new THREE.MeshBasicMaterial({ 
+                color: 0x006994,
+                transparent: true,
+                opacity: 0.2,
+                side: THREE.DoubleSide
+            });
+            const waterPlane = new THREE.Mesh(waterGeometry, waterMaterial);
+            waterPlane.rotation.x = -Math.PI / 2;
+            waterPlane.position.y = 0; // Nivel del mar ajustado
+            scene.add(waterPlane);
             
             // Cargar el modelo GLTF
             const loader = new THREE.GLTFLoader();
@@ -204,6 +448,10 @@
                     const scale = 5 / maxDim;
                     model.scale.multiplyScalar(scale);
                     
+                    // Ajustar posición para que el barco flote correctamente
+                    // Elevar el barco para que la línea de agua esté en el punto correcto
+                    model.position.y = size.y * 0.3; // Elevar el 30% de la altura del modelo
+                    
                     // Habilitar sombras
                     model.traverse(function(child) {
                         if (child.isMesh) {
@@ -213,6 +461,15 @@
                     });
                     
                     scene.add(model);
+                    
+                    // Guardar bounding box del modelo
+                    modelBoundingBox = new THREE.Box3().setFromObject(model);
+                    
+                    // Inicializar sistema de medidas
+                    initializeMeasurements();
+                    
+                    // Configurar event listeners para checkboxes
+                    setupMeasurementControls();
                     
                     // Ocultar el indicador de carga
                     document.getElementById('loading').classList.add('hidden');
@@ -244,15 +501,137 @@
             controls.autoRotate = autoRotate;
         }
         
+        function initializeMeasurements() {
+            // Crear líneas de medición para cada tipo
+            Object.keys(measurementDefinitions).forEach(key => {
+                const definition = measurementDefinitions[key];
+                const measurement = createMeasurementLine(definition);
+                measurements[key] = measurement;
+                
+                // Añadir a la escena si el checkbox está marcado
+                const checkbox = document.getElementById(key);
+                if (checkbox && checkbox.checked) {
+                    scene.add(measurement.group);
+                    measurement.visible = true;
+                }
+            });
+        }
+        
+        function createMeasurementLine(definition) {
+            const group = new THREE.Group();
+            
+            // Crear línea principal
+            const points = [];
+            const material = new THREE.LineBasicMaterial({ 
+                color: definition.color,
+                linewidth: 3
+            });
+            
+            // Crear geometría de línea (se actualizará dinámicamente)
+            const geometry = new THREE.BufferGeometry();
+            const line = new THREE.Line(geometry, material);
+            group.add(line);
+            
+            // Crear flechas
+            const arrowGeometry = new THREE.ConeGeometry(0.1, 0.3, 8);
+            const arrowMaterial = new THREE.MeshBasicMaterial({ color: definition.color });
+            
+            const arrow1 = new THREE.Mesh(arrowGeometry, arrowMaterial);
+            const arrow2 = new THREE.Mesh(arrowGeometry, arrowMaterial);
+            group.add(arrow1);
+            group.add(arrow2);
+            
+            // Crear etiqueta 3D
+            const labelDiv = document.createElement('div');
+            labelDiv.className = 'measurement-label';
+            labelDiv.textContent = definition.name;
+            labelDiv.style.color = definition.color;
+            labelDiv.style.borderColor = definition.color;
+            document.body.appendChild(labelDiv);
+            
+            return {
+                group: group,
+                line: line,
+                arrow1: arrow1,
+                arrow2: arrow2,
+                label: labelDiv,
+                definition: definition,
+                visible: false
+            };
+        }
+        
+        function updateMeasurements() {
+            if (!modelBoundingBox) return;
+            
+            Object.keys(measurements).forEach(key => {
+                const measurement = measurements[key];
+                if (!measurement.visible) return;
+                
+                const definition = measurement.definition;
+                const data = definition.calculate(modelBoundingBox);
+                
+                // Actualizar línea
+                const points = [data.start, data.end];
+                measurement.line.geometry.setFromPoints(points);
+                
+                // Actualizar flechas
+                const direction = new THREE.Vector3().subVectors(data.end, data.start).normalize();
+                const arrowLength = 0.3;
+                
+                measurement.arrow1.position.copy(data.start);
+                measurement.arrow1.position.add(direction.clone().multiplyScalar(arrowLength));
+                measurement.arrow1.lookAt(data.end);
+                measurement.arrow1.rotateX(Math.PI / 2);
+                
+                measurement.arrow2.position.copy(data.end);
+                measurement.arrow2.position.add(direction.clone().multiplyScalar(-arrowLength));
+                measurement.arrow2.lookAt(data.start);
+                measurement.arrow2.rotateX(Math.PI / 2);
+                
+                // Actualizar etiqueta
+                const midPoint = new THREE.Vector3().addVectors(data.start, data.end).multiplyScalar(0.5);
+                midPoint.project(camera);
+                
+                const x = (midPoint.x * 0.5 + 0.5) * window.innerWidth;
+                const y = (-midPoint.y * 0.5 + 0.5) * window.innerHeight;
+                
+                measurement.label.style.left = x + 'px';
+                measurement.label.style.top = (y - 30) + 'px';
+                measurement.label.textContent = `${definition.name}: ${data.value.toFixed(2)}m`;
+                measurement.label.style.display = 'block';
+            });
+        }
+        
+        function setupMeasurementControls() {
+            Object.keys(measurementDefinitions).forEach(key => {
+                const checkbox = document.getElementById(key);
+                if (checkbox) {
+                    checkbox.addEventListener('change', function() {
+                        const measurement = measurements[key];
+                        if (measurement) {
+                            if (this.checked) {
+                                scene.add(measurement.group);
+                                measurement.visible = true;
+                            } else {
+                                scene.remove(measurement.group);
+                                measurement.visible = false;
+                                measurement.label.style.display = 'none';
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        
         function animate() {
             requestAnimationFrame(animate);
             
             controls.update();
             
-            // Rotación automática del modelo si no está en auto-rotación de controles
-            if (!autoRotate && model) {
-                model.rotation.y += 0.005;
-            }
+            // Eliminada la rotación automática - el barco solo rota con interacción del usuario
+            
+            // Actualizar medidas en cada frame
+            updateMeasurements();
             
             renderer.render(scene, camera);
         }
